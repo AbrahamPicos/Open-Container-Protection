@@ -7,7 +7,23 @@ require("OpContainer_secureUtils")
 
 local utils = _07ca70cd7c514861b4b3897cbf56f40a
 
-if not utils then return end
+if not (utils and utils.loaded) then return end
+
+---@class OCPSpriteException
+---@field patterns string
+---@field isExempt boolean
+---@field exemptName string
+---@field spriteName string
+---@field isMoveable boolean
+
+---@class ISMoveableSpriteProps
+---@field isFromObject true? -- Campo olvidado.
+
+---@class OCPOptions
+---@field customExceptions string -- "sprName1,sprName2,..."
+---@field safeHouseCooldown integer
+---@field safeHousePermission boolean
+---@field vehicleInteriorPermission boolean
 
 -----------------------------------------
 -- Caché de clases, métodos, y tablas: --
@@ -20,12 +36,12 @@ local string = utils.string
 local pairs = utils.pairs
 local print = utils.print
 local secureTable = utils.secureTable
+local isCallSecure = utils.isCallSecure
 local secureNumber = utils.secureNumber
 local secureString = utils.secureString
-local secureFunction = utils.secureFunction
-local isCallSecure = utils.isCallSecure
 local isStringSecure = utils.isStringSecure
 local isNumberSecure = utils.isNumberSecure
+local secureFunction = utils.secureFunction
 
 utils.OpContainer = utils.OpContainer or {
 
@@ -55,23 +71,17 @@ utils.OpContainer = utils.OpContainer or {
 
 local OpContainer = utils.OpContainer
 
----@class OCPOptions
----@field customExceptions string
----@field safeHouseCooldown integer
----@field safeHousePermission boolean
----@field vehicleInteriorPermission boolean
-
----@class OCPSpriteException
----@field patterns string
----@field isExempt boolean
----@field exemptName string
----@field spriteName string
----@field isMoveable boolean
-
-local SafeHouse = OpContainer.SafeHouse
 local ArrayList = OpContainer.ArrayList
-local Options = secureTable(OpContainer.SandboxVars.OpContainer--[[@as OCPOptions]])
-local BlockedMoveableModes = {pickup = true, rotate = true, scrap = true}
+local SafeHouse = OpContainer.SafeHouse
+
+OpContainer.LegacyFunctions = OpContainer.LegacyFunctions or {
+
+	moveables = secureFunction(ISMoveablesAction.isValid),
+	destroy = secureFunction(ISDestroyStuffAction.isValid),
+	removeCampfire = secureFunction(ISRemoveCampfireAction.isValid), ---@diagnostic disable-next-line: param-type-mismatch
+	place = secureFunction(ISMoveableSpriteProps.placeMoveableInternal),
+}
+OpContainer.Options = OpContainer.Options or secureTable(OpContainer.SandboxVars.OpContainer--[[@as OCPOptions]])
 
 local ISMoveablesAction = OpContainer.ISMoveablesAction
 local ISDestroyStuffAction = OpContainer.ISDestroyStuffAction
@@ -85,16 +95,10 @@ local getSprite = OpContainer.getSprite
 local instanceof = OpContainer.instanceof
 local getTimestampMs = OpContainer.getTimestampMs
 
-OpContainer.Legacy = OpContainer.Legacy or {
-
-	moveableIsValid = secureFunction(ISMoveablesAction.isValid),
-	destroyIsValid = secureFunction(ISDestroyStuffAction.isValid),
-	removeCampfireIsValid = secureFunction(ISRemoveCampfireAction.isValid), ---@diagnostic disable-next-line: param-type-mismatch
-	placeMoveableInternal = secureFunction(ISMoveableSpriteProps.placeMoveableInternal)
-}
-
-local Legacy = OpContainer.Legacy
+local Options = OpContainer.Options
+local LegacyFunctions = OpContainer.LegacyFunctions
 local ISMoveableDefinitions = OpContainer.ISMoveableDefinitions
+local BlockedMoveableModes = {pickup = true, rotate = true, scrap = true}
 
 ---------------------------
 -- Funciones auxiliares: --
@@ -102,24 +106,35 @@ local ISMoveableDefinitions = OpContainer.ISMoveableDefinitions
 
 -- Verifica si un objeto es de interés para este mod.
 ---@param object IsoObject? El objeto que se evaluará.
----@return boolean isRelevant Si es un objeto relevante.
+---@return boolean? isRelevant Si es un objeto relevante.
 local function isObjectRelevant(object)
 
-	-- Validar objeto, que el objeto no sea golpeable, y que no haya sido colocado por un jugador.
+	-- Validar objeto, y que el objeto no sea golpeable (lo que significa que no fue colocado por un jugador).
 	---@cast object -? Validación en instanceof.
 	if not instanceof(object, "IsoObject") or instanceof(object, "IsoThumpable")
 		or (isCallSecure(object.isMovedThumpable) and object:isMovedThumpable())
+		or (isCallSecure(object.getModData) and secureTable(object:getModData()).isPlayerPlaced)
 	then
 		return false
 	end
 
-	local data = secureTable(isCallSecure(object.getModData) and object:getModData())--[[@as table]]
+	local sprite = isCallSecure(object.getSprite) and object:getSprite()
+	local relevance = not (isCallSecure(object.getContainerCount) and secureNumber(object:getContainerCount()) < 1)
 
-	-- Validar que el objeto tenga modData que lo haga relevante, o que tenga al menos un contenedor.
-	if not (data.fuelAmount or instanceof(object, "IsoFeedingTrough")) and (
-		data.isPlayerPlaced or (isCallSecure(object.getContainerCount) and secureNumber(object:getContainerCount()) < 1)
-	) then
-		return false
+	-- Validar sprite.
+	---@cast sprite -? Validación en instanceof.
+	if not instanceof(sprite, "IsoSprite") then
+		return relevance
+	end
+
+	local props = isCallSecure(sprite.getProperties) and sprite:getProperties()
+
+	-- Validar que el objeto tenga una propiedad relevante.
+	---@cast props -? Validación en instanceof.
+	if instanceof(props, "PropertyContainer") and isCallSecure(props.has)
+		and not (props:has("container") or props:has("fuelAmount"))
+	then
+		return relevance
 	end
 
 	-- Devolver verdadero.
@@ -129,11 +144,11 @@ end
 -- Verifica si el jugador debería tener permitido alterar un objeto en una baldosa en específico.
 ---@param character IsoPlayer El personaje que intenta realizar la acción.
 ---@param square IsoGridSquare La baldosa de mapa donde se encuentra el objeto.
----@return boolean isPlayerAllowed Si se permite la alteración.
+---@return boolean isPlayerAllowed Si el jugador está permitido.
 ---@return string? msg Un mensaje (si debería mostrarse un mensaje al usuario por esto).
 local function isPlayerAllowedOnSquare(character, square)
 
-	-- Si siempre se permite en los interiores del mod Project RV Interior, y el objeto está en uno, devolver verdadero.
+	-- Si se permite en los interiores del mod Project RV Interior, y el objeto está en uno, devolver verdadero.
 	if Options.vehicleInteriorPermission then
 		local x, y = secureNumber(isCallSecure(square.getX) and square:getX()),
 			secureNumber(isCallSecure(square.getY) and square:getY())
@@ -143,15 +158,14 @@ local function isPlayerAllowedOnSquare(character, square)
 		end
 	end
 
-	-- Validar que los jugadores puedan alterar contenedores en sus safehouses.
-	if not Options.safeHousePermission then
+	-- Validar que se permita en las safehouses, y que se pueda obtener la safeouse que contiene el objeto.
+	if not (Options.safeHousePermission and isCallSecure(SafeHouse.getSafeHouse)) then
 		return false
 	end
 
-	local safehouse = isCallSecure(SafeHouse.getSafeHouse) and SafeHouse.getSafeHouse(square) or nil
+	local safehouse =  SafeHouse.getSafeHouse(square)
 
 	-- Validar que el objeto esté en una safehouse, y el jugador esté permitido en ella.
-	---@cast safehouse -? Validación en instanceof.
 	if not (instanceof(safehouse, "SafeHouse") and isCallSecure(safehouse.playerAllowed)
 		and safehouse:playerAllowed(character) and isCallSecure(safehouse.getDatetimeCreated)
 	) then
@@ -165,13 +179,13 @@ local function isPlayerAllowedOnSquare(character, square)
 		return false
 	end
 
-	local elapsed = ((current - secureNumber(safehouse:getDatetimeCreated())) / 1000 / 60)
+	local elapsed = (current - secureNumber(safehouse:getDatetimeCreated())) / 1000 / 60
 		- secureNumber(Options.safeHouseCooldown)
 
 	-- Validar que ya haya pasado el tiempo de espera de la safehouse.
 	if elapsed < 0 then
 		return false, getText("IGUI_HaloNote_OpContainer_SafeHouseCooldown", secureNumber(
-			(isCallSecure(math.abs) and math.abs(secureNumber(isCallSecure(math.floor) and math.floor(elapsed))))
+			isCallSecure(math.abs) and math.abs(secureNumber(isCallSecure(math.floor) and math.floor(elapsed)))
 		))
 	end
 
@@ -212,13 +226,13 @@ local function getSpriteException(moveProps)
 		end
 	end
 
-	local exception = {isExempt = false, isMoveable = moveProps.isMoveable}
+	local exception = {isExempt = false--[[@as boolean]], isMoveable = moveProps.isMoveable}
 	local namesStr, patterns = secureString(table.concat(names, ",")), {}
 
 	-- Buscar si alguno de los patrones en la configuración coincide con uno de los nombres.
-	for pattern in secureFunction(string.gmatch(
-		secureString(string.gsub(secureString(Options.customExceptions), "%s+", "")), "([^,]+)"
-	)) do
+	for pattern in secureFunction(string.gmatch(secureString(
+		string.gsub(secureString(Options.customExceptions), "%s+", "")
+	), "([^,]+)")) do
 
 		if not isStringSecure(pattern) then -- Preservar la configuración.
 			return
@@ -233,7 +247,7 @@ local function getSpriteException(moveProps)
 	end
 
 	-- Si no hubo coincidencia, añadir el nombre del sprite a las excepciones.
-	if not exception.isExempt--[[@as boolean]] then
+	if not exception.isExempt then
 		patterns[#patterns + 1], exception.exemptName = spriteName, spriteName
 	end
 
@@ -260,8 +274,8 @@ function OpContainer.isObjectProtected(object, character, square, moveProps)
 
 	-- Validar entorno y objeto.
 	---@cast object -? Validación en instanceof.
-	if not ((isServer() or isClient()) and instanceof(object, "IsoObject") and isCallSecure(ArrayList.new)
-		and isCallSecure(object.getSpriteGridObjectsIncludingSelf)
+	if not ((isServer() or isClient()) and instanceof(object, "IsoObject")
+		and isCallSecure(ArrayList.new) and isCallSecure(object.getSpriteGridObjectsIncludingSelf)
 	) then
 		return false
 	end
@@ -269,7 +283,9 @@ function OpContainer.isObjectProtected(object, character, square, moveProps)
 	local objects = ArrayList.new()--[[@as ArrayList<IsoObject>]]
 
 	-- Validar la nueva lista de objetos.
-	if not (instanceof(objects, "ArrayList") and isCallSecure(objects.size) and isCallSecure(objects.get)) then
+	if not (instanceof(objects, "ArrayList")
+		and isCallSecure(objects.size) and isCallSecure(objects.get)
+	) then
 		return false
 	end
 
@@ -301,7 +317,7 @@ function OpContainer.isObjectProtected(object, character, square, moveProps)
 		or (isCallSecure(ISMoveableSpriteProps.fromObject) and ISMoveableSpriteProps.fromObject(object))
 	)--[[@as ISMoveableSpriteProps|ISThumpableSpriteProps]]))--[[@as OCPSpriteException]]
 
-	-- Si el objeto no es relevante, no hay jugador, o no hay baldosa, devolver si es un objeto relevante.
+	-- Si el objeto no es relevante, no hay jugador, o no hay baldosa, devolver excepción y si es un objeto relevante.
 	---@cast character -? Validación en instanceof.
 	if not (instanceof(character, "IsoPlayer") and square) then
 		return isRelevant, exception
@@ -339,7 +355,7 @@ end
 ---@param o ISMoveablesAction Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@return boolean isValid Si la acción es válida.
 function OpContainer.isMoveablesActionValid(o)
-	local isValid = Legacy.moveableIsValid(o)
+	local isValid = LegacyFunctions.moveables(o)
 
 	-- Validar acción, y que el modo de funcionamiento sea de interés para este mod.
 	if not (isValid and BlockedMoveableModes[o.mode]) or ISMoveableDefinitions.cheat then
@@ -355,8 +371,12 @@ function OpContainer.isMoveablesActionValid(o)
 		return isValid
 	end
 
+	local moveProps = secureTable(o.moveProps)
+
 	-- Validar que el objeto no esté protegido por este mod.
-	if OpContainer.isObjectProtected(o.object, character, o.square, o.moveProps) then
+	if OpContainer.isObjectProtected(
+		o.object, character, o.square, moveProps.isFromObject and moveProps or nil
+	) then
 		o:stop()
 		return false
 	end
@@ -367,11 +387,11 @@ end
 
 -- Se aplica a ISDestroyStuffAction:isValid.
 -- Valida si un objeto puede ser destruído con una almádena, según el criterio de este mod.
--- Aquí, por alguna razón decidieron nombrar como self.item el campo con el objeto que se destruirá.
+-- Aquí, por alguna razón decidieron nombrar como "item" el campo con el objeto que se destruirá.
 ---@param o ISDestroyStuffAction Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@return boolean isValid Si la acción es válida.
 function OpContainer.isDestroyActionValid(o)
-	local isValid = Legacy.destroyIsValid(o)
+	local isValid = LegacyFunctions.destroy(o)
 
 	-- Validar acción,
 	if not isValid then
@@ -388,7 +408,7 @@ function OpContainer.isDestroyActionValid(o)
 	end
 
 	-- Devolver si el objeto está protegido por este mod.
-	return not OpContainer.isObjectProtected(o.item, character, nil, nil)
+	return not OpContainer.isObjectProtected(o.item, character)
 end
 
 -- Se aplica a ISRemoveCampfireAction:isValid.
@@ -396,7 +416,7 @@ end
 ---@param o ISRemoveCampfireAction Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@return boolean isValid Si la acción es válida.
 function OpContainer.isRemoveCampfireActionValid(o)
-	local isValid = Legacy.removeCampfireIsValid(o)
+	local isValid = LegacyFunctions.removeCampfire(o)
 
 	-- Validar acción, y que el modo de funcionamiento sea de interés para este mod.
 	if not isValid or ISMoveableDefinitions.cheat then
@@ -415,29 +435,25 @@ function OpContainer.isRemoveCampfireActionValid(o)
 	local campfire = secureTable(o.campfire)
 
 	-- Devolver si el objeto está protegido por este mod.
-	return not OpContainer.isObjectProtected(
-		isCallSecure(campfire.getObject) and campfire:getObject(), character, nil, nil
-	)
+	return not OpContainer.isObjectProtected(isCallSecure(campfire.getObject) and campfire:getObject(), character)
 end
 
 -- Se aplica a ISMoveableSpriteProps:placeMoveableInternal.
--- Marca como isPlayerPlaced a todos los objetos de interés colocados que no se vuelven golpeables al colocarlos.
--- Esto ayuda a diferenciarlos en casos especiales de los objetos que sí deben protegerse, como con los maniquíes.
+-- Etiqueta a los objetos de interes colocados si no se volvieron golpeables al colocarlos.
+-- Esto ayuda a diferenciarlos en casos especiales de los objetos que sí deben protegerse, como en el caso de los maniquíes.
 ---@param o ISMoveableSpriteProps Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@param character IsoPlayer El jugador que colocará el objeto.
 ---@param square IsoGridSquare La baldosa de mapa donde se colocará el objeto.
 ---@param item InventoryItem El item correspondiente al objeto que se colocará.
 ---@param spriteName string El nombre del sprite del objeto que se colocará.
 ---@return IsoObject? object El objeto que fue colocado.
-function OpContainer.placeMoveableInternal(o, character, square, item, spriteName)
-	local object = Legacy.placeMoveableInternal(
-		o, character, square, item, spriteName
-	)
+function OpContainer.placeMoveable(o, character, square, item, spriteName)
+	local object = LegacyFunctions.place(o, character, square, item, spriteName)
 
-	-- Validar entorno, y que el objeto necesite una etiqueta.
+	-- Validar entorno, objeto, y que el objeto necesite una etiqueta.
 	---@cast object -? Validación en isObjectProtected.
 	if not (isServer()
-		and OpContainer.isObjectProtected(object, nil, square, nil) and isCallSecure(object.getModData)
+		and OpContainer.isObjectProtected(object, nil, square) and isCallSecure(object.getModData)
 	) then
 		return object
 	end
@@ -445,7 +461,7 @@ function OpContainer.placeMoveableInternal(o, character, square, item, spriteNam
 	-- Marcar objeto como colocado por un jugador.
 	secureTable(object:getModData()).isPlayerPlaced = true
 
-	-- Sincronizar con los clientes.
+	-- Si se puede sincronizar con los clientes, hacerlo.
 	if isCallSecure(object.transmitModData) then
 		object:transmitModData()
 	end
@@ -465,7 +481,7 @@ end
 -- En shared/Camping/TimedActions/ISRemoveCampfireAction.lua
 
 -- Si aún no se ha hecho, aplicar los parches usando la técnica de monkey patching.
-if not OpContainer.isGamePatched--[[@as boolean]] then
+if not OpContainer.isHookedOnShared then
 
 	function ISMoveablesAction:isValid()
 		return OpContainer.isMoveablesActionValid(self)
@@ -474,10 +490,10 @@ if not OpContainer.isGamePatched--[[@as boolean]] then
 	end; function ISRemoveCampfireAction:isValid()
 		return OpContainer.isRemoveCampfireActionValid(self)
 	end; function ISMoveableSpriteProps:placeMoveableInternal(_character, _square, _item, _spriteName)
-		return OpContainer.placeMoveableInternal(self, _character, _square, _item, _spriteName)
+		return OpContainer.placeMoveable(self, _character, _square, _item, _spriteName)
 	end
 
-	OpContainer.isGamePatched = true -- Previene inconsistencias graves si el archivo es recargado.
+	OpContainer.isHookedOnShared = true--[[@as boolean]] -- Previene inconsistencias graves si el archivo es recargado.
 end
 
 -------------------------------
@@ -485,15 +501,23 @@ end
 -------------------------------
 
 -- La opción para no proteger los contenedores en los interiores del mod "Project RV Interior" dejará sin proteger todos
---- los contenedores en esas habitaciones. Hace falta una integración con un mod de protección de vehículos para sólo permitir
---- al jugador alterar los contenedores que le corresponden.
+--- los contenedores en esas habitaciones. Hace falta una integración con un mod de protección de vehículos para solo
+--- permitir al jugador alterar los contenedores que le corresponden.
 
--- Los últimos commits solucionaron las inconsistencias leves reportadas previamente, pero mientras lo hacía, accidentalmente
---- removí cualquier protección del lado del servidor. De cualquier forma, esta protección no era más que un placebo debido a
---- que los contenedores aún podían destruirse con paquetes "falsos", -lo que ocurre en todos los mods de este tipo-, así que no
---- lo considero un problema crítico. Sin embargo, entiendo que debería solucionarlo en los próximos meses.
+-- Las nuevas excepciones personalizados aún son difíciles de usar sin un menú que muestre las excepciones añadidas para
+-- poder eliminarlas de forma conveniente. Esto es al menos molesto.
 
--- Las nuevas excepciones personalizados aún son difíciles de usar sin un menú que muestre las excepciones añadidas para poder
---- eliminarlas de forma conveniente. Esto es al menos molesto.
+-- Este mod es demasiado lento. Hace falta caché para no tener que hacerlo todo más de una vez por acción. También se puede
+--- colocar la caché de métodos, clases, y tablas en su propia tabla para no ensuciar el espacio de las funciones propias.
+
+-- Los objetos construidos no se están etiquetando con isPlayerPlaced. Esto causa problemas con al menos los comederos
+--- de animales. Tampoco hay protección contra el fuego aunque parece fácil de implementar con el evento OnNewFire.
+
+-- Aunque desde el inicio este mod ha prometido protección del lado del servidor, se removió accidentalmente hace muchas
+--- versiones. Es probable que se retire formalmente pronto, ya que no veo una forma de reimplementarla sin empeorar
+--- gravemente la compatibilidad con cualquier mod que necesite remover objetos del mundo.
+
+-- Las exepciones personalizadas pueden dar falsos positivos en presencia de mods como el "Open All Containers", la mejor
+--- forma de corregirlos parece ser remover el soporte para excepciones por categorías, o moverlas a otra opción.
 
 print("[OpContainer]: Loaded and ready.")

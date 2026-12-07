@@ -3,8 +3,6 @@
 -- Maintainer: AbrahamPicos.
 -- Contributors:
 
-require("OpContainer")
-
 local utils = _07ca70cd7c514861b4b3897cbf56f40a
 
 if not utils then return end
@@ -15,42 +13,46 @@ if not utils then return end
 
 local OpContainer = utils.OpContainer
 
-if not OpContainer then return end
+if not (OpContainer and OpContainer.isHookedOnShared) then return end
 
 local secureTable = utils.secureTable
-local secureString = utils.secureString
 local isCallSecure = utils.isCallSecure
+local secureString = utils.secureString
 local isTableSecure = utils.isTableSecure
 local isNumberSecure = utils.isNumberSecure
+local secureFunction = utils.secureFunction
 
 local Events = OpContainer.Events
 local Capability = OpContainer.Capability
+
+OpContainer.ISModalDialog = OpContainer.ISModalDialog or secureTable(ISModalDialog)
+OpContainer.ISWorldObjectContextMenu = OpContainer.ISWorldObjectContextMenu or secureTable(ISWorldObjectContextMenu)
+
+OpContainer.addToContextMenuEvent = OpContainer.addToContextMenuEvent
+	or secureFunction(secureTable(Events.OnFillWorldObjectContextMenu).Add)
+
+local ISModalDialog = OpContainer.ISModalDialog
+local ISWorldObjectContextMenu = OpContainer.ISWorldObjectContextMenu
 
 local getText = OpContainer.getText
 local isClient = OpContainer.isClient
 local getTexture = OpContainer.getTexture
 local instanceof = OpContainer.instanceof
+local getSandboxOptions = OpContainer.getSandboxOptions
 local getSpecificPlayer = OpContainer.getSpecificPlayer
-
-OpContainer.ISModalDialog = OpContainer.ISModalDialog or secureTable(ISModalDialog)
-OpContainer.ISWorldObjectContextMenu = OpContainer.ISWorldObjectContextMenu or secureTable(ISWorldObjectContextMenu)
+local addToContextMenuEvent = OpContainer.addToContextMenuEvent
 
 local modIcon = getTexture("opcontainer_icon.png")
-
-local ISModalDialog = OpContainer.ISModalDialog
-local ISWorldObjectContextMenu = OpContainer.ISWorldObjectContextMenu
-
-local getSandboxOptions = OpContainer.getSandboxOptions
 
 ---------------------------
 -- Funciones auxiliares: --
 ---------------------------
 
--- Añade una hoja de sprites a las excepciones personalizadas del mod.
+-- Reemplaza el valor de la opción de sandbox de las excepciones personalizadas.
 ---@param player IsoPlayer El jugador que añadirá la excepción.
 ---@param playerNum integer El número que representa al jugador que añadirá la excepción (para pantalla dividida).
 ---@param isExempt boolean Si hay una excepción. Lo que significa que va a removerse.
----@param patterns string La lista que contiene todos los elementos de la nueva configuración.
+---@param patterns string La cadena que contiene todos los elementos que compondrán la nueva configuración.
 local function changeCustomExceptions(player, playerNum, isExempt, patterns)
     local options = getSandboxOptions()
 
@@ -69,12 +71,11 @@ local function changeCustomExceptions(player, playerNum, isExempt, patterns)
 		return
 	end
 
-	local modal = ISModalDialog:new(0, 0, 1, 1,
-		secureString(getText(isExempt and "IGUI_ModalDialog_OpContainer_RemoveException"
-	or "IGUI_ModalDialog_OpContainer_AddException")), true, nil, nil, playerNum)
+	local modal = ISModalDialog:new(0, 0, 1, 1, secureString(getText(
+		isExempt and "IGUI_ModalDialog_OpContainer_RemoveException" or "IGUI_ModalDialog_OpContainer_AddException"
+	)), true, nil, nil, playerNum)
 
 	-- Validar diálogo modal.
-	---@cast modal -? Validación en isTableSecure.
 	if not (isTableSecure(modal)
 		and isCallSecure(modal.centerOnScreen) and isCallSecure(modal.initialise) and isCallSecure(modal.addToUIManager)
 	) then
@@ -89,28 +90,27 @@ local function changeCustomExceptions(player, playerNum, isExempt, patterns)
 			return
 		end
 
-		-- Cambiar opción al nuevo valor, y sincronizar.
+		-- Cambiar opción al nuevo valor.
 		option:setValue(patterns)
-		options:toLua()
-		options:sendToServer()
+
+		-- Actualizar opciones, y sincronizar con el servidor.
+		options:toLua(); options:sendToServer()
 
 		-- Notificar al usuario.
 		if isCallSecure(player.setHaloNote) then
 			player:setHaloNote(secureString(getText(
-				(isExempt and "IGUI_HaloNote_OpContainer_ExceptionRemoved") or "IGUI_HaloNote_OpContainer_ExceptionAdded"
+				isExempt and "IGUI_HaloNote_OpContainer_ExceptionRemoved" or "IGUI_HaloNote_OpContainer_ExceptionAdded"
 			)), 0, 255, 0, 200)
 		end
 	end
 
 	-- Añadir díalogo modal a la UI, y centrar en la pantalla.
-	modal:initialise()
-    modal:addToUIManager()
-	modal:centerOnScreen(playerNum)
+	modal:initialise(); modal:addToUIManager(); modal:centerOnScreen(playerNum)
 end
 
--- Devuelve un maniquí si hay uno, o en su defecto el objeto dado.
+-- Devuelve un maniquí, o en su defecto el objeto dado.
 ---@param object IsoObject? El objecto dado.
----@return IsoObject? object Un maniquí, o en su defecto el objeto dado si había uno.
+---@return IsoObject? object Un objeto.
 local function getTargetObject(object)
 
 	-- Validar objeto.
@@ -129,7 +129,7 @@ local function getTargetObject(object)
 	local objects = square:getObjects()
 
 	-- Validar la lista de los objetos en la baldosa.
-	if not ((instanceof(objects, "PZArrayList") or instanceof(objects, "ArrayList"))
+	if not ((instanceof(objects, "PZArrayList") or instanceof(objects, "List"))
 		and isCallSecure(objects.size) and isCallSecure(objects.get))
 	then
 		return object
@@ -158,17 +158,18 @@ end
 ---@param context ISContextMenu El menú contextual que se está rellenando.
 ---@param worldobjects IsoObject[] El objeto que estaba bajo el cursor, y algunos otros de los que están en la baldosa.
 ---@param test boolean Si el menú contextual se rellena para comprobar si hay objetos interactivos en la baldosa.
-local function OnFillWorldObjectContextMenu(playerNum, context, worldobjects, test)
+local function setCustomExceptionsOption(playerNum, context, worldobjects, test)
 
-	-- Validar entorno.
-	if not isClient() or test then
+	-- Validar entorno, si se puede añadir la opción, y si se puede buscar al jugador.
+	if test or not (isClient()
+		and isTableSecure(context) and isCallSecure(context.addOption) and isNumberSecure(playerNum)
+	) then
 		return
 	end
 
-	local player = isNumberSecure(playerNum) and getSpecificPlayer(playerNum)
+	local player = getSpecificPlayer(playerNum)
 
 	-- Validar jugador.
-	---@cast player -? Validación en instanceof.
 	if not (instanceof(player, "IsoPlayer") and isCallSecure(player.getRole)) then
 		return
 	end
@@ -177,14 +178,14 @@ local function OnFillWorldObjectContextMenu(playerNum, context, worldobjects, te
 
 	-- Validar rol, y que el jugador tenga permitido modificar las opciones de sandbox.
 	---@cast role -? Validación en instanceof.
-	if not (instanceof(role, "Role") and isCallSecure(role.hasCapability)
-		and role:hasCapability(Capability.SandboxOptions)
+	if not (instanceof(role, "Role")
+		and isCallSecure(role.hasCapability) and role:hasCapability(Capability.SandboxOptions)
 	) then
 		return
 	end
 
 	local isRelevant, exception = OpContainer.isObjectProtected(
-		getTargetObject((worldobjects)[1]), nil, nil, nil
+		getTargetObject(secureTable(worldobjects)[1]), nil, nil, nil
 	)
 
 	-- Validar la relevanca del objeto, y que se disponga de su excepción.
@@ -193,33 +194,46 @@ local function OnFillWorldObjectContextMenu(playerNum, context, worldobjects, te
 	end
 
 	local isExempt = exception.isExempt
-	local option = secureTable(isCallSecure(context.addOption) and context:addOption(secureString(getText(
+	local option = context:addOption(secureString(getText(
 		isExempt and "IGUI_ContextMenu_OpContainer_RemoveException" or "IGUI_ContextMenu_OpContainer_AddException"
-	)), nil, nil))--[[@as umbrella.ISContextMenu.Option]]
+	)), nil, nil)
+
+	-- Validar la nueva opción.
+	if not isTableSecure(option) then
+		return
+	end
+
+	local texture = getTexture(exception.spriteName)
+
+	-- Configurar opción.
+	option.iconTexture = instanceof(modIcon, "Texture") and modIcon or nil
+	option.onSelect = function() changeCustomExceptions(player, playerNum, isExempt, exception.patterns) end
+
 	local tooltip = isCallSecure(ISWorldObjectContextMenu.addToolTip) and ISWorldObjectContextMenu.addToolTip()
 
 	-- Validar tooltip.
 	---@cast tooltip -? Validación en isTableSecure.
 	if not isTableSecure(tooltip) then
-		return -- Un tooltip defectuoso podría romper la opción.
+		return
 	end
 
-	local texture = getTexture(exception.spriteName)
-
-	-- Configurar tooltip.
-	tooltip.description = secureString(getText((isExempt and "IGUI_ContextMenu_OpContainer_RemoveException_Tooltip"
-		or "IGUI_ContextMenu_OpContainer_AddException_Tooltip"
-	), exception.exemptName))
+	-- Configurar tooltip, y añadirlo a la opción.
 	tooltip.texture = instanceof(texture, "Texture") and texture or nil
+	tooltip.description = secureString(getText(isExempt and "IGUI_ContextMenu_OpContainer_RemoveException_Tooltip"
+		or "IGUI_ContextMenu_OpContainer_AddException_Tooltip", exception.exemptName
+	))
 
-	-- Configurar la nueva opción.
+	-- Añadir tooltip a la opción.
 	option.toolTip = tooltip
-	option.iconTexture = instanceof(modIcon, "Texture") and modIcon or nil
-	option.onSelect = function() changeCustomExceptions(player, playerNum, isExempt, exception.patterns) end
 end
 
 ----------------
 -- Enganches: --
 ----------------
 
-Events.OnFillWorldObjectContextMenu.Add(OnFillWorldObjectContextMenu)
+-- Si aún no se ha registrado el callback, añadirlo.
+if not OpContainer.isHookedOnClient then
+	addToContextMenuEvent(setCustomExceptionsOption)
+
+	OpContainer.isHookedOnClient = true--[[@as boolean]]
+end

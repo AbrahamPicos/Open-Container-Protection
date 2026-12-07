@@ -3,6 +3,7 @@
 -- Maintainer: AbrahamPicos.
 -- Contributors:
 
+-- Espacio de nombres para compartir con otros mods de la misma serie.
 _07ca70cd7c514861b4b3897cbf56f40a = _07ca70cd7c514861b4b3897cbf56f40a or {
 	type = type
 }
@@ -121,19 +122,23 @@ end
 local secureTable = utils.secureTable
 local secureFunction = utils.secureFunction
 
-utils.print = secureFunction(print)
-utils.pairs = secureFunction(pairs)
-utils.ipairs = secureFunction(ipairs)
-utils.unpack = secureFunction(unpack)
-utils.tonumber = secureFunction(tonumber)
-utils.tostring = secureFunction(tostring)
-utils.getmetatable = secureFunction(getmetatable)
-utils.setmetatable = secureFunction(setmetatable)
+if not utils.loaded then
+	utils.print = secureFunction(print)
+	utils.pairs = secureFunction(pairs)
+	utils.ipairs = secureFunction(ipairs)
+	utils.unpack = secureFunction(unpack)
+	utils.tonumber = secureFunction(tonumber)
+	utils.tostring = secureFunction(tostring)
+	utils.getmetatable = secureFunction(getmetatable)
+	utils.setmetatable = secureFunction(setmetatable)
 
-utils.math = secureTable(math)
-utils.table = secureTable(table)
-utils.string = secureTable(string)
-utils.coroutine = secureTable(coroutine)
+	utils.math = secureTable(math)
+	utils.table = secureTable(table)
+	utils.string = secureTable(string)
+	utils.coroutine = secureTable(coroutine)
+
+	utils.loaded = true--[[@as boolean]]
+end
 
 -- Tenga en cuenta que las funciones seguras devolverán nil como fallback, así que debe asegurarse de añadir alternativas
 --- cuando espere algo más que un valor nulo, como `tostring(value) or ""`.
