@@ -492,7 +492,7 @@ function Functions.placeMoveable(o, character, square, item, spriteName)
 	-- Validar entorno, objeto, y que el objeto necesite una etiqueta.
 	---@cast object -? Validación en isObjectProtected.
 	if not (isServer()
-		and OpContainer.isObjectProtected(object, nil, square) and isCallSecure(object.getModData)
+		and Functions.isObjectProtected(object, nil, square) and isCallSecure(object.getModData)
 	) then
 		return object
 	end
