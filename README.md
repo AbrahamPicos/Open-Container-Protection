@@ -15,12 +15,12 @@ To date, it has been translated into all variants of Spanish and into English.
 ## Features:
 
 1. Extremely simple, lightweight, and secure.
+    - 100% Lua code.
     - Defensive programming.
-    - Server-side protection.
     - No configuration required.
     - Tested on a dedicated server.
-    - Cache of classes, methods, and tables.
     - Safe to add/remove with existing saves.
+    - Cache of classes, methods, tables, and results.
     - Considerations for containers with multiple sprites.
 
 3. Container protection in:

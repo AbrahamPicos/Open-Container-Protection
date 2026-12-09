@@ -17,7 +17,10 @@ if not (utils and utils.loaded) then return end
 ---@field isMoveable boolean
 
 ---@class ISMoveableSpriteProps
----@field isFromObject true? -- Campo olvidado.
+---@field isFromObject true?
+
+---@class ISBaseTimedAction
+---@field isObjectProtected boolean?
 
 ---@class OCPOptions
 ---@field customExceptions string -- "sprName1,sprName2,..."
@@ -44,6 +47,8 @@ local isNumberSecure = utils.isNumberSecure
 local secureFunction = utils.secureFunction
 
 utils.OpContainer = utils.OpContainer or {
+
+	Functions = {},
 
 	Events = secureTable(Events),
 	ArrayList = secureTable(ArrayList),
@@ -83,6 +88,7 @@ OpContainer.LegacyFunctions = OpContainer.LegacyFunctions or {
 }
 OpContainer.Options = OpContainer.Options or secureTable(OpContainer.SandboxVars.OpContainer--[[@as OCPOptions]])
 
+local Options = OpContainer.Options
 local ISMoveablesAction = OpContainer.ISMoveablesAction
 local ISDestroyStuffAction = OpContainer.ISDestroyStuffAction
 local ISMoveableSpriteProps = OpContainer.ISMoveableSpriteProps
@@ -95,7 +101,7 @@ local getSprite = OpContainer.getSprite
 local instanceof = OpContainer.instanceof
 local getTimestampMs = OpContainer.getTimestampMs
 
-local Options = OpContainer.Options
+local Functions = OpContainer.Functions
 local LegacyFunctions = OpContainer.LegacyFunctions
 local ISMoveableDefinitions = OpContainer.ISMoveableDefinitions
 local BlockedMoveableModes = {pickup = true, rotate = true, scrap = true}
@@ -119,12 +125,12 @@ local function isObjectRelevant(object)
 	end
 
 	local sprite = isCallSecure(object.getSprite) and object:getSprite()
-	local relevance = not (isCallSecure(object.getContainerCount) and secureNumber(object:getContainerCount()) < 1)
+	local hasContainers = not (isCallSecure(object.getContainerCount) and secureNumber(object:getContainerCount()) < 1)
 
 	-- Validar sprite.
 	---@cast sprite -? Validación en instanceof.
 	if not instanceof(sprite, "IsoSprite") then
-		return relevance
+		return hasContainers
 	end
 
 	local props = isCallSecure(sprite.getProperties) and sprite:getProperties()
@@ -134,7 +140,7 @@ local function isObjectRelevant(object)
 	if instanceof(props, "PropertyContainer") and isCallSecure(props.has)
 		and not (props:has("container") or props:has("fuelAmount"))
 	then
-		return relevance
+		return hasContainers
 	end
 
 	-- Devolver verdadero.
@@ -269,8 +275,8 @@ end
 ---@param square IsoGridSquare? La baldosa de mapa donde se encuentra el objeto.
 ---@param moveProps (ISMoveableSpriteProps|ISThumpableSpriteProps)? Las propiedades del sprite asociado al objeto.
 ---@return boolean isObjectProtected Si el objeto será protegido por este mod.
----@return OCPSpriteException? exception Los detalles sobre la excepción (si no se proporcionó jugador o baldosa).
-function OpContainer.isObjectProtected(object, character, square, moveProps)
+---@return OCPSpriteException? exception Los detalles sobre la excepción (si no se proporcionó un jugador).
+function Functions.isObjectProtected(object, character, square, moveProps)
 
 	-- Validar entorno y objeto.
 	---@cast object -? Validación en instanceof.
@@ -289,38 +295,34 @@ function OpContainer.isObjectProtected(object, character, square, moveProps)
 		return false
 	end
 
-	local isRelevant = false
-
 	-- Buscar todos los objetos relacionados con este (miembros), y añadirlos a la lista.
 	object:getSpriteGridObjectsIncludingSelf(objects)
+
+	local hasRelevance = false
 
 	-- Buscar si alguno de los miembros es relevante (lo que vuelve relevante al objeto).
 	for i = 1, objects:size() do
 		local obj = objects:get(i - 1)
 
 		if isObjectRelevant(obj) then
-			isRelevant = true
+			hasRelevance = true
 			break
 		end
 	end
 
 	-- Validar la relevancia del objeto.
-	if not isRelevant then
+	if not hasRelevance then
 		return false
 	end
-
-	-- Asegurar baldosa.
-	square = square or (isCallSecure(object.getSquare) and object:getSquare())
-	square = instanceof(square, "IsoGridSquare") and square or nil
 
 	local exception = secureTable(getSpriteException(secureTable(moveProps
 		or (isCallSecure(ISMoveableSpriteProps.fromObject) and ISMoveableSpriteProps.fromObject(object))
 	)--[[@as ISMoveableSpriteProps|ISThumpableSpriteProps]]))--[[@as OCPSpriteException]]
 
-	-- Si el objeto no es relevante, no hay jugador, o no hay baldosa, devolver excepción y si es un objeto relevante.
+	-- Si no hay jugador, devolver excepción y si es un objeto relevante.
 	---@cast character -? Validación en instanceof.
-	if not (instanceof(character, "IsoPlayer") and square) then
-		return isRelevant, exception
+	if not instanceof(character, "IsoPlayer") then
+		return hasRelevance, exception -- Cuando solo se necesita información sobre el objeto.
 	end
 
 	-- Validar que el objeto no esté exento.
@@ -328,10 +330,19 @@ function OpContainer.isObjectProtected(object, character, square, moveProps)
 		return false
 	end
 
-	local isAllowed, msg = isPlayerAllowedOnSquare(character, square)
+	-- Asegurar baldosa.
+	square = square or (isCallSecure(object.getSquare) and object:getSquare())
+
+	-- Validar square.
+	---@cast square -? Validación en instanceof.
+	if not instanceof(square, "IsoGridSquare") then
+		return false
+	end
+
+	local isPlayerAllowed, msg = isPlayerAllowedOnSquare(character, square)
 
 	-- Validar que el jugador no esté permitido en la baldosa.
-	if isAllowed then
+	if isPlayerAllowed then
 		return false
 	end
 
@@ -354,7 +365,7 @@ end
 -- Valida si un objeto puede recogerse, rotarse, o desmantelarse, según el criterio de este mod.
 ---@param o ISMoveablesAction Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@return boolean isValid Si la acción es válida.
-function OpContainer.isMoveablesActionValid(o)
+function Functions.isMoveablesActionValid(o)
 	local isValid = LegacyFunctions.moveables(o)
 
 	-- Validar acción, y que el modo de funcionamiento sea de interés para este mod.
@@ -371,12 +382,18 @@ function OpContainer.isMoveablesActionValid(o)
 		return isValid
 	end
 
-	local moveProps = secureTable(o.moveProps)
+	-- Si aún no se obtuvo un resultado, obtener.
+	if o.isObjectProtected == nil then
+		local moveProps = secureTable(o.moveProps)
+
+		-- Verificar si el objeto debería protegerse, y almacenar resultado en cache,
+		o.isObjectProtected = Functions.isObjectProtected(
+			o.object, character, o.square, moveProps.isFromObject and moveProps or nil
+		)
+	end
 
 	-- Validar que el objeto no esté protegido por este mod.
-	if OpContainer.isObjectProtected(
-		o.object, character, o.square, moveProps.isFromObject and moveProps or nil
-	) then
+	if o.isObjectProtected then
 		o:stop()
 		return false
 	end
@@ -390,7 +407,7 @@ end
 -- Aquí, por alguna razón decidieron nombrar como "item" el campo con el objeto que se destruirá.
 ---@param o ISDestroyStuffAction Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@return boolean isValid Si la acción es válida.
-function OpContainer.isDestroyActionValid(o)
+function Functions.isDestroyActionValid(o)
 	local isValid = LegacyFunctions.destroy(o)
 
 	-- Validar acción,
@@ -407,15 +424,25 @@ function OpContainer.isDestroyActionValid(o)
 		return isValid
 	end
 
+	local isObjectProtected = o.isObjectProtected
+
+	-- Si ya se obtuvo un resultado antes, reutilizar.
+	if not (isObjectProtected == nil) then
+		return not isObjectProtected
+	end
+
+	-- Verificar si el objeto debería protegerse, y almacenar resultado en cache,
+	o.isObjectProtected = Functions.isObjectProtected(o.item, character)
+
 	-- Devolver si el objeto está protegido por este mod.
-	return not OpContainer.isObjectProtected(o.item, character)
+	return not o.isObjectProtected
 end
 
 -- Se aplica a ISRemoveCampfireAction:isValid.
 -- Valida si una hoguera puede ser recogida, según el criterio de este mod.
 ---@param o ISRemoveCampfireAction Una instancia de la clase a la que pertenece la función a la que parcha.
 ---@return boolean isValid Si la acción es válida.
-function OpContainer.isRemoveCampfireActionValid(o)
+function Functions.isRemoveCampfireActionValid(o)
 	local isValid = LegacyFunctions.removeCampfire(o)
 
 	-- Validar acción, y que el modo de funcionamiento sea de interés para este mod.
@@ -432,10 +459,22 @@ function OpContainer.isRemoveCampfireActionValid(o)
 		return isValid
 	end
 
+	local isObjectProtected = o.isObjectProtected
+
+	-- Si ya se obtuvo un resultado antes, reutilizar.
+	if not (isObjectProtected == nil) then
+		return not isObjectProtected
+	end
+
 	local campfire = secureTable(o.campfire)
 
+	-- Verificar si el objeto debería protegerse, y almacenar resultado en cache,
+	o.isObjectProtected = Functions.isObjectProtected(
+		isCallSecure(campfire.getObject) and campfire:getObject(), character
+	)
+
 	-- Devolver si el objeto está protegido por este mod.
-	return not OpContainer.isObjectProtected(isCallSecure(campfire.getObject) and campfire:getObject(), character)
+	return not o.isObjectProtected
 end
 
 -- Se aplica a ISMoveableSpriteProps:placeMoveableInternal.
@@ -447,7 +486,7 @@ end
 ---@param item InventoryItem El item correspondiente al objeto que se colocará.
 ---@param spriteName string El nombre del sprite del objeto que se colocará.
 ---@return IsoObject? object El objeto que fue colocado.
-function OpContainer.placeMoveable(o, character, square, item, spriteName)
+function Functions.placeMoveable(o, character, square, item, spriteName)
 	local object = LegacyFunctions.place(o, character, square, item, spriteName)
 
 	-- Validar entorno, objeto, y que el objeto necesite una etiqueta.
@@ -484,13 +523,13 @@ end
 if not OpContainer.isHookedOnShared then
 
 	function ISMoveablesAction:isValid()
-		return OpContainer.isMoveablesActionValid(self)
+		return Functions.isMoveablesActionValid(self)
 	end; function ISDestroyStuffAction:isValid()
-		return OpContainer.isDestroyActionValid(self)
+		return Functions.isDestroyActionValid(self)
 	end; function ISRemoveCampfireAction:isValid()
-		return OpContainer.isRemoveCampfireActionValid(self)
+		return Functions.isRemoveCampfireActionValid(self)
 	end; function ISMoveableSpriteProps:placeMoveableInternal(_character, _square, _item, _spriteName)
-		return OpContainer.placeMoveable(self, _character, _square, _item, _spriteName)
+		return Functions.placeMoveable(self, _character, _square, _item, _spriteName)
 	end
 
 	OpContainer.isHookedOnShared = true--[[@as boolean]] -- Previene inconsistencias graves si el archivo es recargado.
@@ -506,9 +545,6 @@ end
 
 -- Las nuevas excepciones personalizados aún son difíciles de usar sin un menú que muestre las excepciones añadidas para
 -- poder eliminarlas de forma conveniente. Esto es al menos molesto.
-
--- Este mod es demasiado lento. Hace falta caché para no tener que hacerlo todo más de una vez por acción. También se puede
---- colocar la caché de métodos, clases, y tablas en su propia tabla para no ensuciar el espacio de las funciones propias.
 
 -- Los objetos construidos no se están etiquetando con isPlayerPlaced. Esto causa problemas con al menos los comederos
 --- de animales. Tampoco hay protección contra el fuego aunque parece fácil de implementar con el evento OnNewFire.

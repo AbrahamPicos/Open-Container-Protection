@@ -15,11 +15,11 @@ Hasta la fecha, se ha traducido a todas las variantes del español y al inglés.
 ## Características:
 
 1. Extremadamente simple, ligero y seguro.
+    - Código 100% en Lua.
     - Programación defensiva.
     - No requiere configuración.
     - Probado en un servidor dedicado.
-    - Protección del lado del servidor.
-    - Caché de clases, métodos, y tablas.
+    - Caché de clases, métodos, tablas, y resultados.
     - Seguro de agregar/quitar con guardados existentes.
     - Consideraciones para contenedores con múltiples sprites.
 

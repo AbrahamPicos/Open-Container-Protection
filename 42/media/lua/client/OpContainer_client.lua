@@ -42,6 +42,8 @@ local getSandboxOptions = OpContainer.getSandboxOptions
 local getSpecificPlayer = OpContainer.getSpecificPlayer
 local addToContextMenuEvent = OpContainer.addToContextMenuEvent
 
+local Functions = OpContainer.Functions
+
 local modIcon = getTexture("opcontainer_icon.png")
 
 ---------------------------
@@ -184,7 +186,7 @@ local function setCustomExceptionsOption(playerNum, context, worldobjects, test)
 		return
 	end
 
-	local isRelevant, exception = OpContainer.isObjectProtected(
+	local isRelevant, exception = Functions.isObjectProtected(
 		getTargetObject(secureTable(worldobjects)[1]), nil, nil, nil
 	)
 

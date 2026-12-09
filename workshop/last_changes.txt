@@ -1,5 +1,6 @@
 [b]Support 42.23: v0.7.2[/b]
 [list]
 [*]The mod now supports Project Zomboid version 42.23.x.
+[*]The result of isObjectProtected is now cached. It’s too fast now.
 [*]Made code style and security improvements.
 [/list]
