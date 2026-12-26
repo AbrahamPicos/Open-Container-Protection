@@ -29,8 +29,9 @@ Hasta la fecha, se ha traducido a todas las variantes del español y al inglés.
 
 2. Protección de contenedores contra:
     - Rotar.
+    - Quemar.
     - Recoger.
-    - Desmantelar.
+    - Desmontar.
     - Destruir con una almádena.
 
 4. Excepciones a la protección de contenedores si:
@@ -69,7 +70,7 @@ La forma recomendada de añadir y eliminar excepciones personalizadas es a trav�
 Los trucos necesarios para sortear las restricciones del mod son:
 
 - `BuildCheat`: Para destruir.
-- `MovablesCheat`: Para rotar, recoger, y desmantelar.
+- `MovablesCheat`: Para rotar, recoger, y desmontar.
 
 ##
 

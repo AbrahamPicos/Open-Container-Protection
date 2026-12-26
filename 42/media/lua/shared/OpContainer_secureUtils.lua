@@ -122,6 +122,7 @@ end
 local secureTable = utils.secureTable
 local secureFunction = utils.secureFunction
 
+-- Si aún no se ha hecho, asegurar la utilidades de Lua.
 if not utils.loaded then
 	utils.print = secureFunction(print)
 	utils.pairs = secureFunction(pairs)

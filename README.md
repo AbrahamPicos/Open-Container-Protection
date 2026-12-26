@@ -28,9 +28,10 @@ To date, it has been translated into all variants of Spanish and into English.
     - Outdoors, even in remote locations.
 
 2. Container protection against:
+    - Burn.
     - Rotate.
     - Pick up.
-    - Dismantle.
+    - Dissasemble.
     - Destroy with a sledgehammer.
 
 4. Exceptions to container protection if:
@@ -69,7 +70,7 @@ The recommended way to add and remove custom exceptions is via the world context
 The cheats needed to bypass the mod's restrictions are:
 
 - `BuildCheat`: To destroy.
-- `MovablesCheat`: To rotate, pick up, and dismantle.
+- `MovablesCheat`: To rotate, pick up, and dissasemble.
 
 ##
 

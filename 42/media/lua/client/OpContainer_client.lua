@@ -17,6 +17,7 @@ if not (OpContainer and OpContainer.isHookedOnShared) then return end
 
 local secureTable = utils.secureTable
 local isCallSecure = utils.isCallSecure
+local secureNumber = utils.secureNumber
 local secureString = utils.secureString
 local isTableSecure = utils.isTableSecure
 local isNumberSecure = utils.isNumberSecure
@@ -28,11 +29,11 @@ local Capability = OpContainer.Capability
 OpContainer.ISModalDialog = OpContainer.ISModalDialog or secureTable(ISModalDialog)
 OpContainer.ISWorldObjectContextMenu = OpContainer.ISWorldObjectContextMenu or secureTable(ISWorldObjectContextMenu)
 
-OpContainer.addToContextMenuEvent = OpContainer.addToContextMenuEvent
-	or secureFunction(secureTable(Events.OnFillWorldObjectContextMenu).Add)
-
 local ISModalDialog = OpContainer.ISModalDialog
 local ISWorldObjectContextMenu = OpContainer.ISWorldObjectContextMenu
+
+OpContainer.addToContextMenuEvent = OpContainer.addToContextMenuEvent
+	or secureFunction(secureTable(Events.OnFillWorldObjectContextMenu).Add)
 
 local getText = OpContainer.getText
 local isClient = OpContainer.isClient
@@ -50,12 +51,12 @@ local modIcon = getTexture("opcontainer_icon.png")
 -- Funciones auxiliares: --
 ---------------------------
 
--- Reemplaza el valor de la opción de sandbox de las excepciones personalizadas.
+-- Ajusta el valor de la opción de sandbox de las excepciones personalizadas de este mod.
 ---@param player IsoPlayer El jugador que añadirá la excepción.
 ---@param playerNum integer El número que representa al jugador que añadirá la excepción (para pantalla dividida).
----@param isExempt boolean Si hay una excepción. Lo que significa que va a removerse.
+---@param isExempt boolean Si hay una excepción (lo que significa que va a removerse).
 ---@param patterns string La cadena que contiene todos los elementos que compondrán la nueva configuración.
-local function changeCustomExceptions(player, playerNum, isExempt, patterns)
+local function setExceptions(player, playerNum, isExempt, patterns)
     local options = getSandboxOptions()
 
 	-- Validar opciones, y que se pueda instanciar un diálogo modal.
@@ -78,14 +79,14 @@ local function changeCustomExceptions(player, playerNum, isExempt, patterns)
 	)), true, nil, nil, playerNum)
 
 	-- Validar diálogo modal.
-	if not (isTableSecure(modal)
-		and isCallSecure(modal.centerOnScreen) and isCallSecure(modal.initialise) and isCallSecure(modal.addToUIManager)
+	if not (isTableSecure(modal) and isCallSecure(modal.initialise)
+		and isCallSecure(modal.centerOnScreen) and isCallSecure(modal.addToUIManager)
 	) then
 		return
 	end
 
 	-- Confgurar la lógica de los botones del diálogo modal.
-	modal.onclick = function (target, button)
+	modal.onclick = function(_, button)
 
 		-- Validar que el botón presionado sea "sí".
 		if not (button.internal == "YES") then
@@ -110,9 +111,9 @@ local function changeCustomExceptions(player, playerNum, isExempt, patterns)
 	modal:initialise(); modal:addToUIManager(); modal:centerOnScreen(playerNum)
 end
 
--- Devuelve un maniquí, o en su defecto el objeto dado.
----@param object IsoObject? El objecto dado.
----@return IsoObject? object Un objeto.
+-- Devuelve un maniquí si había uno en la baldosa del objeto dado, o en su defecto el mismo objeto.
+---@param object IsoObject? El objeto dado.
+---@return IsoObject? object El objeto encontrado.
 local function getTargetObject(object)
 
 	-- Validar objeto.
@@ -131,14 +132,14 @@ local function getTargetObject(object)
 	local objects = square:getObjects()
 
 	-- Validar la lista de los objetos en la baldosa.
-	if not ((instanceof(objects, "PZArrayList") or instanceof(objects, "List"))
-		and isCallSecure(objects.size) and isCallSecure(objects.get))
-	then
+	if not ((instanceof(objects, "List") or instanceof(objects, "PZArrayList"))
+		and isCallSecure(objects.size) and isCallSecure(objects.get)
+	) then
 		return object
 	end
 
 	-- Buscar si uno de los objetos en la lista es un maniquí, y devolverlo si lo es.
-	for i = 0, objects:size() - 1 do
+	for i = 0, secureNumber(objects:size()) - 1 do
 		local obj = objects:get(i)
 
 		if instanceof(obj, "IsoMannequin") then
@@ -160,7 +161,7 @@ end
 ---@param context ISContextMenu El menú contextual que se está rellenando.
 ---@param worldobjects IsoObject[] El objeto que estaba bajo el cursor, y algunos otros de los que están en la baldosa.
 ---@param test boolean Si el menú contextual se rellena para comprobar si hay objetos interactivos en la baldosa.
-local function setCustomExceptionsOption(playerNum, context, worldobjects, test)
+function Functions.addExceptionsOption(playerNum, context, worldobjects, test)
 
 	-- Validar entorno, si se puede añadir la opción, y si se puede buscar al jugador.
 	if test or not (isClient()
@@ -187,7 +188,7 @@ local function setCustomExceptionsOption(playerNum, context, worldobjects, test)
 	end
 
 	local isRelevant, exception = Functions.isObjectProtected(
-		getTargetObject(secureTable(worldobjects)[1]), nil, nil, nil
+		true, getTargetObject(secureTable(worldobjects)[1])
 	)
 
 	-- Validar la relevanca del objeto, y que se disponga de su excepción.
@@ -198,7 +199,7 @@ local function setCustomExceptionsOption(playerNum, context, worldobjects, test)
 	local isExempt = exception.isExempt
 	local option = context:addOption(secureString(getText(
 		isExempt and "IGUI_ContextMenu_OpContainer_RemoveException" or "IGUI_ContextMenu_OpContainer_AddException"
-	)), nil, nil)
+	)))
 
 	-- Validar la nueva opción.
 	if not isTableSecure(option) then
@@ -209,7 +210,7 @@ local function setCustomExceptionsOption(playerNum, context, worldobjects, test)
 
 	-- Configurar opción.
 	option.iconTexture = instanceof(modIcon, "Texture") and modIcon or nil
-	option.onSelect = function() changeCustomExceptions(player, playerNum, isExempt, exception.patterns) end
+	option.onSelect = function() setExceptions(player, playerNum, isExempt, exception.patterns) end
 
 	local tooltip = isCallSecure(ISWorldObjectContextMenu.addToolTip) and ISWorldObjectContextMenu.addToolTip()
 
@@ -235,7 +236,7 @@ end
 
 -- Si aún no se ha registrado el callback, añadirlo.
 if not OpContainer.isHookedOnClient then
-	addToContextMenuEvent(setCustomExceptionsOption)
+	addToContextMenuEvent(function(...) Functions.addExceptionsOption(...) end)
 
 	OpContainer.isHookedOnClient = true--[[@as boolean]]
 end
